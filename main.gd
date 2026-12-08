@@ -1,14 +1,14 @@
 extends Node3D
-# Haunted Home - prototype 0.2 (2.5D top-down)
+# Haunted Home - prototype 0.3 (3D first person)
 # Whole level is built in code so the project needs only a few files.
 
 const WALK_SPEED := 3.0
 const GHOST_SPEED := 1.7
+const LOOK_SENS := 0.004
 const JOY_RADIUS := 80.0
 
 var player: CharacterBody3D
 var cam: Camera3D
-var pivot: Node3D
 var ghost: Node3D
 var key_node: Node3D
 var exit_pos := Vector3(-7.6, 1.0, -3.0)
@@ -23,6 +23,8 @@ var end_time := 0
 var move_vec := Vector2.ZERO
 var joy_touch := -1
 var joy_origin := Vector2.ZERO
+var look_touch := -1
+var pitch := 0.0
 
 
 func _ready() -> void:
@@ -42,10 +44,10 @@ func build_environment() -> void:
 	env.background_color = Color.BLACK
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.25, 0.25, 0.35)
-	env.ambient_light_energy = 0.5
+	env.ambient_light_energy = 0.35
 	env.fog_enabled = true
 	env.fog_light_color = Color.BLACK
-	env.fog_density = 0.02
+	env.fog_density = 0.08
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -75,8 +77,9 @@ func add_box(pos: Vector3, size: Vector3, color: Color, solid := true) -> Node3D
 func build_house() -> void:
 	var wall := Color(0.45, 0.4, 0.35)
 	var h := 3.0
-	# floor (no ceiling, we look from above) (house is 16 x 10, x -8..8, z -5..5)
+	# floor and ceiling (house is 16 x 10, x -8..8, z -5..5)
 	add_box(Vector3(0, -0.1, 0), Vector3(16, 0.2, 10), Color(0.25, 0.18, 0.12))
+	add_box(Vector3(0, h + 0.1, 0), Vector3(16, 0.2, 10), Color(0.15, 0.15, 0.15))
 	# outer walls
 	add_box(Vector3(0, h / 2, -5), Vector3(16, h, 0.3), wall)
 	add_box(Vector3(0, h / 2, 5), Vector3(16, h, 0.3), wall)
@@ -102,54 +105,19 @@ func build_player() -> void:
 	cs.shape = cap
 	cs.position.y = 0.85
 	player.add_child(cs)
-
-	pivot = Node3D.new()
-	player.add_child(pivot)
-	var mi := MeshInstance3D.new()
-	var cm := CapsuleMesh.new()
-	cm.radius = 0.3
-	cm.height = 1.6
-	mi.mesh = cm
-	mi.position.y = 0.8
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.2, 0.45, 0.9)
-	mi.material_override = mat
-	pivot.add_child(mi)
-	# little marker so you can see which way you face
-	var nose := MeshInstance3D.new()
-	var nb := BoxMesh.new()
-	nb.size = Vector3(0.15, 0.15, 0.3)
-	nose.mesh = nb
-	nose.position = Vector3(0, 1.3, -0.35)
-	pivot.add_child(nose)
-
-	# flashlight points where you face
+	cam = Camera3D.new()
+	cam.position.y = 1.6
+	cam.fov = 75
+	cam.near = 0.05
+	cam.far = 40
+	player.add_child(cam)
+	# flashlight
 	var fl := SpotLight3D.new()
-	fl.position = Vector3(0, 1.2, -0.3)
-	fl.rotation_degrees.x = -15
 	fl.spot_range = 12
 	fl.spot_angle = 35
-	fl.light_energy = 4.0
-	pivot.add_child(fl)
-	# faint glow around the player
-	var glow := OmniLight3D.new()
-	glow.position.y = 1.5
-	glow.omni_range = 3.0
-	glow.light_energy = 0.6
-	player.add_child(glow)
+	fl.light_energy = 3.0
+	cam.add_child(fl)
 	add_child(player)
-
-	# top-down camera, tilted a bit
-	cam = Camera3D.new()
-	cam.fov = 50
-	cam.far = 60
-	cam.rotation_degrees = Vector3(-61, 0, 0)
-	add_child(cam)
-	update_camera()
-
-
-func update_camera() -> void:
-	cam.global_position = player.global_position + Vector3(0, 11, 6)
 
 
 func build_ghost() -> void:
@@ -231,16 +199,25 @@ func _input(event: InputEvent) -> void:
 			if event.position.x < half and joy_touch == -1:
 				joy_touch = event.index
 				joy_origin = event.position
+			elif event.position.x >= half and look_touch == -1:
+				look_touch = event.index
 		else:
 			if event.index == joy_touch:
 				joy_touch = -1
 				move_vec = Vector2.ZERO
+			elif event.index == look_touch:
+				look_touch = -1
 			if (dead or won) and Time.get_ticks_msec() - end_time > 1500:
 				get_tree().reload_current_scene()
 		ui.queue_redraw()
-	elif event is InputEventScreenDrag and event.index == joy_touch:
-		move_vec = ((event.position - joy_origin) / JOY_RADIUS).limit_length(1.0)
-		ui.queue_redraw()
+	elif event is InputEventScreenDrag:
+		if event.index == joy_touch:
+			move_vec = ((event.position - joy_origin) / JOY_RADIUS).limit_length(1.0)
+			ui.queue_redraw()
+		elif event.index == look_touch:
+			player.rotate_y(-event.relative.x * LOOK_SENS)
+			pitch = clamp(pitch - event.relative.y * LOOK_SENS, -1.2, 1.2)
+			cam.rotation.x = pitch
 
 
 # ---------- game loop ----------
@@ -249,18 +226,14 @@ func _physics_process(delta: float) -> void:
 	if dead or won:
 		return
 
-	var dir := Vector3(move_vec.x, 0, move_vec.y)
+	var dir := player.global_transform.basis * Vector3(move_vec.x, 0, move_vec.y)
 	player.velocity = Vector3(dir.x * WALK_SPEED, -3.0, dir.z * WALK_SPEED)
 	player.move_and_slide()
-	if dir.length() > 0.1:
-		pivot.rotation.y = lerp_angle(pivot.rotation.y, atan2(-dir.x, -dir.z), 12.0 * delta)
-	update_camera()
 
 	# ghost drifts straight to you (ghosts ignore walls)
 	var to := player.global_position - ghost.global_position
 	to.y = 0
 	var dist := to.length()
-	ghost.visible = dist < 7.0
 	if dist < 1.0:
 		dead = true
 		end_time = Time.get_ticks_msec()
