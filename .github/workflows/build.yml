@@ -32,6 +32,8 @@ jobs:
           mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
           unzip -q Godot_v${GODOT_VERSION}-stable_export_templates.tpz -d tpl
           mv tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          echo "== templates =="
+          ls ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/ | head -30
 
       - name: Debug keystore and editor settings
         run: |
@@ -48,11 +50,28 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOT
 
+      - name: Diagnostics
+        run: |
+          echo "== settings =="
+          cat ~/.config/godot/editor_settings-${GODOT_VERSION}.tres
+          echo "== sdk =="
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls $ANDROID_HOME
+          ls $ANDROID_HOME/build-tools
+          ls $ANDROID_HOME/cmdline-tools
+          ls $ANDROID_HOME/platform-tools | head -5
+          echo "== java =="
+          ls $JAVA_HOME/bin | head -5
+          echo "== keystore =="
+          ls -l $HOME/debug.keystore
+
       - name: Import and export
         run: |
           godot --headless --import || true
+          echo "== settings after import =="
+          cat ~/.config/godot/editor_settings-${GODOT_VERSION}.tres | head -30
           mkdir -p build
-          godot --headless --export-debug "Android" build/game.apk
+          godot --headless --verbose --export-debug "Android" build/game.apk
 
       - uses: actions/upload-artifact@v4
         with:
